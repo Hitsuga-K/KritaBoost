@@ -61,6 +61,7 @@ with zipfile.ZipFile(windows) as archive:
 source = DIST / f"KritaBoost-{VERSION}-source.zip"
 names = ["README.md", "ARCHITECTURE.md", "build.py", ".gitignore",
          "installer/Install-KritaBoost.cmd", "docs/KritaBoost-Panel.png",
+         'docs/guide/01-download.png', 'docs/guide/02-download-complete.png', 'docs/guide/03-extract.png', 'docs/guide/04-install-result.png', 'docs/guide/05-activate-menu.png', 'docs/guide/06-profile.png',
          *("src/" + n for n in FILES),
          *("tests/" + n for n in ("test_boost.py", "check_import.py", "smoke.py", "test_installer.py"))]
 with zipfile.ZipFile(source, "w") as archive:
