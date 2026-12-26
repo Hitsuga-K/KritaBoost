@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Service
+ServiceTypes=Krita/PythonPlugin
+X-KDE-Library=kritaboost
+X-Python-2-Compatible=false
+Name=Krita Boost
+Comment=Local diagnostics, reversible performance profiles and a repeatable canvas test
+Comment[ru]=Диагностика, обратимые профили производительности и тест холста

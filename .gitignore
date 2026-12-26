@@ -1,0 +1,9 @@
+tools/
+reference/
+checks/
+dist/
+__pycache__/
+*.pyc
+.venv/
+*.log
+Start-Krita.cmd
