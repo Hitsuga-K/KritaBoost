@@ -10,7 +10,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLE = ROOT / "dist/KritaBoost-1.1.0-beta.2-Windows.zip"
+BUNDLE = ROOT / "dist/KritaBoost-1.1.0-beta.3-Windows.zip"
 
 
 @unittest.skipUnless(os.name == "nt" and BUNDLE.exists(), "Windows bundle required")
@@ -61,6 +61,15 @@ class InstallerTests(unittest.TestCase):
 
     def test_running_check(self):
         result = self.run_installer(running=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.profile.exists())
+
+    def test_corrupted_native_helper_rejected(self):
+        target = self.bundle / "payload/kritaboost/KBWindowCapture.exe"
+        if not target.is_file():
+            self.skipTest("native capture helper not packaged")
+        target.write_bytes(b"damaged helper")
+        result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.profile.exists())
 

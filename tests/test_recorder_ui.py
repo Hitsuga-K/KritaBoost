@@ -84,6 +84,7 @@ class RecorderUI(unittest.TestCase):
         self.win=Window(self.root,self.doc)
         self.dock.api=Api(self.win)
         self.rec=ui.Recorder(self.dock,QVBoxLayout(child),label,button)
+        self.rec.mode.setCurrentIndex(0)
         self.root.show()
         self.root.activateWindow()
         self.app.processEvents()

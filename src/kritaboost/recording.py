@@ -58,7 +58,7 @@ class Session:
     @classmethod
     def create(cls, root, mode, size, budget):
         if mode not in MODES or len(size) != 2 or any(
-                type(x) is not int or x < 2 or x > 1280 or x % 2 for x in size):
+                type(x) is not int or x < 2 or x > 2560 or x % 2 for x in size):
             raise ValueError('Некорректный режим/размер.')
         if not isinstance(budget, int) or budget < MIB:
             raise ValueError('Некорректный лимит записи.')
@@ -79,7 +79,7 @@ class Session:
             raise ValueError('Некорректная метка времени.')
         if self.mode == 'canvas' and self.last_digest == digest:
             return False
-        if not jpeg or len(jpeg) > 8 * MIB:
+        if not jpeg or len(jpeg) > 16 * MIB:
             raise ValueError('Недопустимый размер кадра.')
         if self.count >= MAX_FRAMES or self.bytes + len(jpeg) > self.budget:
             raise OSError('Достигнут лимит записи. Кадры сохранены.')
@@ -201,7 +201,7 @@ def export_video(session, output, encoder, speed, cancel=None):
                '-n', '-protocol_whitelist', 'file,pipe', '-f', 'concat', '-safe', '1',
                '-threads', '1', '-i', draft.name, '-an', '-filter_threads', '1',
                '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-threads', '1',
-               '-preset', 'ultrafast', '-crf', '23', '-movflags', '+faststart', str(tmp)]
+               '-preset', 'veryfast', '-crf', '18', '-movflags', '+faststart', str(tmp)]
         flags = (subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
                  if os.name == 'nt' else 0)
         with log.open('wb') as err:

@@ -7,3 +7,7 @@ __pycache__/
 .venv/
 *.log
 Start-Krita.cmd
+# Built native helper; distributed in ZIP, built from native/window_capture.cpp
+/src/kritaboost/KBWindowCapture.exe
+/native/*.obj
+/native/*.pdb
