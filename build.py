@@ -64,7 +64,7 @@ with zipfile.ZipFile(windows) as archive:
 source = DIST / f"KritaBoost-{VERSION}-source.zip"
 names = ["README.md", "ARCHITECTURE.md", "build.py", ".gitignore",
          "installer/Install-KritaBoost.cmd", "docs/KritaBoost-Panel.png", "docs/KritaBoost-Recorder-preview.png",
-         'docs/guide/01-download.png', 'docs/guide/02-download-complete.png', 'docs/guide/03-extract.png', 'docs/guide/04-install-result.png', 'docs/guide/05-activate-menu.png', 'docs/guide/06-profile.png',
+         *(p.relative_to(ROOT).as_posix() for p in (ROOT / 'docs/guide').glob('*.png')),
          *("src/" + n for n in FILES if not n.endswith(".exe")),
          "native/window_capture.cpp", "native/build-capture.cmd", "native/video_capture.cpp", "native/build-video.cmd",
          *("tests/" + n for n in ("test_boost.py", "check_import.py", "smoke.py", "test_installer.py", "test_recording.py", "test_recorder_ui.py", "test_native_capture.py", "test_realtime.py"))]
