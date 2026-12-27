@@ -11,6 +11,7 @@ from PyQt5.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, 
                              QOpenGLWidget, QPushButton, QSpinBox)
 from .metrics import Sampler, memory
 from .native_capture import NativeCapture, NATIVE_PRESETS, helper_path
+from .realtime import LiveSession, LiveCapture, LIVE_PRESETS, live_helper_path, is_live_session, load_live_session, export_live
 from .recording import (MIB, PRESETS, Session, adapt_interval, dimensions,
                         export_video, find_encoder)
 
@@ -85,6 +86,9 @@ class Recorder:
         self.api = dock.api
         self.session = self.future = self.executor = self.window = self.document = None
         self.state = 'idle'
+        self.live = None
+        self.live_mode = False
+        self.live_helper = live_helper_path()
         self.native = None
         self.native_mode = False
         self.helper = helper_path()
@@ -105,6 +109,9 @@ class Recorder:
         if self.helper:
             self.mode.addItem('GPU • главное окно (рекоменд.)')
             self.mode.setCurrentIndex(2)
+        if self.live_helper:
+            self.mode.addItem('Видео • 30 FPS (плавно)')
+            self.mode.setCurrentIndex(self.mode.count()-1)
         self.mode.setToolTip('Режим записи. Другие приложения не захватываются.')
         layout.addWidget(self.mode)
         self.quality = QComboBox()
@@ -128,14 +135,13 @@ class Recorder:
         layout.addWidget(self.limit)
         self.hint = label(layout)
         self.mode.currentIndexChanged.connect(self.mode_changed)
-        label(layout, 'Адаптивная запись: один кадр в обработке, пропуск при перегрузке. '
-                      'Видео собирается после рисования.')
+        label(layout, 'Таймлапс: один кадр в обработке. Видео 30 FPS: аппаратное кодирование сразу, без JPEG.')
         label(layout, 'Экспорт MP4', True)
         speed_row = QHBoxLayout()
         label(speed_row, 'Ускорение')
         self.speed = QSpinBox()
-        self.speed.setRange(5, 60)
-        self.speed.setValue(20)
+        self.speed.setRange(1 if self.is_video_mode() else 5,60)
+        self.speed.setValue(1 if self.is_video_mode() else 20)
         self.speed.setSuffix('×')
         speed_row.addWidget(self.speed)
         layout.addLayout(speed_row)
@@ -151,9 +157,15 @@ class Recorder:
         QApplication.instance().aboutToQuit.connect(self.shutdown)
         dock.destroyed.connect(self.shutdown)
 
+    def is_video_mode(self):
+        return self.mode.currentText().startswith('Видео')
+
     def configure_quality(self):
         self.quality.clear()
-        if self.mode.currentIndex() == 2:
+        if self.is_video_mode():
+            self.quality.addItems(['Видео HD • до 1280 px / 30 FPS', 'Видео Full HD • до 1920 px / 30 FPS', 'Видео Max • до 2560 px / 30 FPS'])
+            self.quality.setCurrentIndex(1)
+        elif self.mode.currentIndex() == 2:
             self.quality.addItems(['GPU • 1280 px / 1 с', 'GPU HD • 1920 px / 0,75 с',
                                    'GPU Max • 2560 px / 0,5 с'])
             self.quality.setCurrentIndex(1)
@@ -163,9 +175,18 @@ class Recorder:
 
     def mode_changed(self):
         self.configure_quality()
+        if hasattr(self,'speed'):
+            video=is_live_session(self.last_session) if self.last_session else self.is_video_mode()
+            self.speed.setRange(1 if video else 5,60)
+            self.speed.setValue(1 if video else 20)
         self.describe()
 
     def describe(self):
+        if self.is_video_mode():
+            self.hint.setText('Настоящее непрерывное 30 FPS видео, аппаратный H.264 в отдельном процессе. '
+                              'MP4 сохраняется при остановке. Для обычной скорости выберите ×1. '
+                              'При сбое незавершённый MP4 может не открыться.')
+            return
         self.hint.setText((
             'Весь рисунок, даже за пределами видимой области. Возможны задержки при миниатюре.',
             'Главное окно Krita. Захват через Qt может ненадолго задерживать интерфейс.',
@@ -209,14 +230,19 @@ class Recorder:
             if widget is None:
                 raise ValueError('Окно Krita недоступно.')
             mode = 'canvas' if self.mode.currentIndex() == 0 else 'studio'
-            self.native_mode = self.mode.currentIndex() == 2
-            limit, self.base_interval = (NATIVE_PRESETS if self.native_mode else PRESETS)[self.quality.currentIndex()]
+            self.live_mode = self.is_video_mode()
+            self.native_mode = self.mode.currentIndex() == 2 and not self.live_mode
+            if self.live_mode:
+                limit, bitrate = LIVE_PRESETS[self.quality.currentIndex()]
+                self.base_interval = .25
+            else:
+                limit, self.base_interval = (NATIVE_PRESETS if self.native_mode else PRESETS)[self.quality.currentIndex()]
             # Studio captures the original widget image: reject giant windows
             # to avoid allocating oversized framebuffers on weak machines.
             native_pixels = widget.width() * widget.height() * widget.devicePixelRatioF() ** 2
             if mode == 'studio' and native_pixels > 8_500_000:
                 raise ValueError('Уменьшите окно Krita (до 8,5 Мп) для режима Studio.')
-            if self.native_mode:
+            if self.native_mode or self.live_mode:
                 ratio = widget.devicePixelRatioF()
                 source_size = (round(widget.frameGeometry().width()*ratio), round(widget.frameGeometry().height()*ratio))
             else:
@@ -225,11 +251,15 @@ class Recorder:
             root = QFileDialog.getExistingDirectory(self.dock, 'Папка для кадров записи', self.default_root())
             if not root:
                 return
-            self.session = Session.create(root, mode, size, (1, 2, 5)[self.limit.currentIndex()] * 1024 * MIB)
+            budget=(1,2,5)[self.limit.currentIndex()]*1024*MIB
+            self.session = LiveSession.create(root,size,budget) if self.live_mode else Session.create(root,mode,size,budget)
             self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='KritaBoostCapture')
             self.window, self.document = window, doc
-            self.hwnd = int(widget.winId()) if self.native_mode else None
+            self.hwnd = int(widget.winId()) if self.native_mode or self.live_mode else None
             self.native = None
+            self.live = None
+            if self.live_mode:
+                self.live = LiveCapture(self.live_helper,self.hwnd,self.session,bitrate)
             self.last_session = self.session.path
             self.source.setText(str(self.session.path))
             self.elapsed = 0
@@ -240,9 +270,18 @@ class Recorder:
             self.state = 'recording'
             Recorder.owner = self
             self.status.setText('●  Запись идёт')
+            if self.live_mode:
+                self.speed.setRange(1,60)
+                self.speed.setValue(1)
+                self.future=self.executor.submit(self.live.run)
+            else:
+                self.speed.setRange(5,60)
+                self.speed.setValue(20)
             self.controls()
             self.timer.start()
         except Exception as exc:
+            if self.live:
+                self.live.request_stop()
             if self.executor:
                 self.executor.shutdown(wait=False)
             if self.session:
@@ -262,6 +301,8 @@ class Recorder:
         if self.state == 'recording':
             self.elapsed += now - self.started
             self.state = 'paused'
+            if self.live:
+                self.live.request_active(False)
             if self.native:
                 self.native.close()
                 self.native = None
@@ -276,6 +317,8 @@ class Recorder:
         if self.state not in ('recording', 'paused'):
             return
         self.state = 'stopping'
+        if self.live:
+            self.live.request_stop()
         if self.native:
             self.native.close()
             self.native = None
@@ -290,6 +333,9 @@ class Recorder:
         try:
             self.session.close()
             self.last_count, self.last_bytes = self.session.count, self.session.bytes
+            if self.live_mode:
+                self.stats.setText(f'Видео: {self.session.elapsed_ms/1000:.1f} с · {self.last_count} кадров'
+                                   f' · пропусков {self.session.missed} · {self.last_bytes/MIB:.1f} МиБ')
             self.status.setText(self.stop_reason)
         except Exception as exc:
             self.status.setText('Кадры сохранены, журнал: ' + str(exc))
@@ -299,6 +345,7 @@ class Recorder:
                 self.native = None
             self.executor.shutdown(wait=False)
             self.session = self.executor = self.future = self.window = self.document = None
+            self.live=None
             self.state = 'idle'
             if Recorder.owner is self:
                 Recorder.owner = None
@@ -321,6 +368,9 @@ class Recorder:
                             Recorder.owner = None
                         self.timer.stop()
                         self.controls()
+                return
+            if self.live_mode and self.live is not None:
+                self.tick_live()
                 return
             if self.future is not None and self.future.done():
                 stored, encode_time = self.future.result()
@@ -404,12 +454,53 @@ class Recorder:
                                                self.elapsed + now - self.started)
             self.next_frame = max(self.next_frame, time.monotonic() + self.interval)
         except Exception as exc:
+            if self.live is not None:
+                self.stop_reason='Видео остановлено: '+str(exc)
+                self.live.request_stop()
+                self.state='stopping'
+                self.controls()
+                return
             self.future = None
             if self.state == 'stopping':
                 self.stop_reason = str(exc)
                 self.finish()
             else:
                 self.stop('Запись остановлена: ' + str(exc))
+
+    def tick_live(self):
+        if self.future.done():
+            try:
+                result=self.future.result()
+                self.stop_reason='MP4 сохранён. Можно экспортировать или открыть папку.'
+                if self.live.limit:
+                    self.stop_reason='Лимит записи достигнут. MP4 сохранён.'
+            except Exception as exc:
+                self.stop_reason=str(exc)
+            self.future=None
+            self.state='stopping'
+            self.finish()
+            return
+        if self.state=='stopping':
+            self.live.request_stop()
+            return
+        active=self.window.activeView()
+        if active is None or active.document()!=self.document:
+            self.stop('Рисунок сменился.')
+            return
+        widget=self.window.qwindow()
+        total,free=memory()
+        if total and free<512:
+            self.stop('Мало свободной ОЗУ.')
+            return
+        allowed=(self.state=='recording' and widget is not None and widget.isVisible()
+                 and not widget.isMinimized() and QApplication.activeWindow()==widget)
+        self.live.request_active(allowed)
+        self.last_count,self.last_bytes=self.session.count,self.session.bytes
+        self.stats.setText(f'Видео: {self.session.elapsed_ms/1000:.1f} с · {self.last_count} кадров'
+                           f' · пропусков {self.session.missed} · {self.last_bytes/MIB:.1f} МиБ')
+        if self.state=='recording':
+            self.status.setText('●  Аппаратная запись' if self.live.ready and allowed else
+                                ('Пауза: окно неактивно' if self.live.ready else 'Инициализация H.264…'))
 
     def recover(self):
         if self.state != 'idle':
@@ -419,10 +510,19 @@ class Recorder:
         if root:
             from .recording import load_session
             try:
-                _, rows = load_session(root)
+                if is_live_session(root):
+                    _,meta=load_live_session(root)
+                    count=meta['frames']
+                    self.speed.setRange(1,60)
+                    self.speed.setValue(1)
+                else:
+                    _,rows=load_session(root)
+                    count=len(rows)
+                    self.speed.setRange(5,60)
+                    self.speed.setValue(20)
                 self.last_session = Path(root)
                 self.source.setText(str(root))
-                self.status.setText(f'Открыто кадров: {len(rows)}')
+                self.status.setText(f'Открыто кадров: {count}')
                 self.controls()
             except Exception as exc:
                 self.status.setText('Запись не открыта: ' + str(exc))
@@ -433,11 +533,12 @@ class Recorder:
         if Recorder.owner is not None:
             self.status.setText('Запись или экспорт уже идут в другом окне.')
             return
+        video=is_live_session(self.last_session)
         encoder = find_encoder()
-        if not encoder:
+        if not encoder and not (video and self.speed.value()==1):
             encoder, _ = QFileDialog.getOpenFileName(self.dock, 'Выберите FFmpeg',
                                                       '', 'FFmpeg (ffmpeg.exe ffmpeg);;Все файлы (*)')
-        if not encoder:
+        if not encoder and not (video and self.speed.value()==1):
             return
         path, _ = QFileDialog.getSaveFileName(self.dock, 'Сохранить новый MP4',
                                                  str(self.last_session.with_suffix('.mp4')), 'MP4 (*.mp4)')
@@ -445,7 +546,7 @@ class Recorder:
             return
         self.cancel = threading.Event()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='KritaBoostExport')
-        self.future = self.executor.submit(export_video, self.last_session, path, encoder,
+        self.future = self.executor.submit(export_live if video else export_video, self.last_session, path, encoder,
                                            self.speed.value(), self.cancel)
         self.state = 'exporting'
         Recorder.owner = self
@@ -464,6 +565,8 @@ class Recorder:
             pass
         if self.cancel:
             self.cancel.set()
+        if self.live:
+            self.live.request_stop()
         if self.native:
             self.native.close()
             self.native = None
