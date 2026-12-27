@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QMessageBox
                              QProgressBar, QPushButton, QScrollArea, QTabWidget,
                              QVBoxLayout, QWidget)
 from krita import DockWidget, Krita
+from .recorder_ui import Recorder
 from .core import LABELS, PROFILES, History, load, plan, save
 from .metrics import (FIXTURE, Sampler, benchmark, disk_notes, hardware,
                       inspect_document, memory)
@@ -86,7 +87,7 @@ class Boost(DockWidget):
         self.mem_text = label(outer, 'ОЗУ')
         self.mem_bar = meter(outer)
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet('QTabBar::tab {padding:6px 9px;}'
+        self.tabs.setStyleSheet('QTabBar::tab {padding:6px 5px;}'
                                 'QTabBar::tab:selected {border-bottom:2px solid #42bda6;}')
         outer.addWidget(self.tabs)
         review = self.tab('Обзор')
@@ -138,6 +139,7 @@ class Boost(DockWidget):
         label(test, 'Сначала измерьте «до». Примените профиль, перезапустите Krita и измерьте «после» при той же нагрузке. '
                     'Остановите воспроизведение. На время теста интерфейс может ненадолго замереть.')
         test.addStretch()
+        self.recorder = Recorder(self, self.tab('Запись'), label, button)
         self.setWidget(shell)
         self.refresh()
 
@@ -281,6 +283,9 @@ class Boost(DockWidget):
         self.perform(work)
 
     def measure(self, first):
+        if Recorder.owner is not None:
+            QMessageBox.information(self, 'Krita Boost', 'Сначала остановите запись или экспорт.')
+            return
         def work():
             path = self.base / 'test-v1.json'
             data = load(path, {})

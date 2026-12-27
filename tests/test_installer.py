@@ -10,7 +10,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLE = ROOT / "dist/KritaBoost-1.0.1-Windows.zip"
+BUNDLE = ROOT / "dist/KritaBoost-1.1.0-beta.2-Windows.zip"
 
 
 @unittest.skipUnless(os.name == "nt" and BUNDLE.exists(), "Windows bundle required")
